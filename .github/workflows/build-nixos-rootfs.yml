@@ -38,7 +38,7 @@ jobs:
           sudo mkdir -p /mnt/nixos/{nix/store,nix/var/nix/profiles,nix/var/nix/db,etc/nixos,sbin,bin,usr/bin,usr/local/bin,vendor/etc,vendor/firmware,proc,sys,dev,run,tmp,var/tmp}
           sudo chmod 1777 /mnt/nixos/tmp /mnt/nixos/var/tmp
 
-          sudo nix copy --no-check-sigs --to /mnt/nixos "$SYSTEM"
+          sudo "$(which nix)" copy --no-check-sigs --to /mnt/nixos "$SYSTEM"
           sudo ln -sfn "$SYSTEM" /mnt/nixos/nix/var/nix/profiles/system-1-link
           sudo ln -sfn system-1-link /mnt/nixos/nix/var/nix/profiles/system
           sudo ln -sfn /nix/var/nix/profiles/system/init /mnt/nixos/sbin/init
