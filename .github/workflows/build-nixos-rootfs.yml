@@ -1,0 +1,69 @@
+name: Build M21 NixOS Plasma 6 RootFS
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-rootfs:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install Nix (Flakes enabled)
+        uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            substituters = https://cache.nixos.org https://nix-community.cachix.org
+            trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs=
+
+      - name: Build NixOS M21 Toplevel (ARM64)
+        run: |
+          nix build .#nixosConfigurations.m21.config.system.build.toplevel --print-build-logs -o result
+
+      - name: Create Ext4 RootFS Image
+        run: |
+          sudo apt-get update && sudo apt-get install -y zstd e2fsprogs
+          SYSTEM=$(readlink -f result)
+          truncate -s 12G nixos-m21-rootfs.img
+          mkfs.ext4 -L NIXOS_M21 -F nixos-m21-rootfs.img
+          sudo mkdir -p /mnt/nixos
+          sudo mount -o loop nixos-m21-rootfs.img /mnt/nixos
+
+          sudo mkdir -p /mnt/nixos/{nix/store,nix/var/nix/profiles,nix/var/nix/db,etc/nixos,sbin,bin,usr/bin,usr/local/bin,vendor/etc,vendor/firmware,proc,sys,dev,run,tmp,var/tmp}
+          sudo chmod 1777 /mnt/nixos/tmp /mnt/nixos/var/tmp
+
+          sudo nix copy --no-check-sigs --to /mnt/nixos "$SYSTEM"
+          sudo ln -sfn "$SYSTEM" /mnt/nixos/nix/var/nix/profiles/system-1-link
+          sudo ln -sfn system-1-link /mnt/nixos/nix/var/nix/profiles/system
+          sudo ln -sfn /nix/var/nix/profiles/system/init /mnt/nixos/sbin/init
+          sudo touch /mnt/nixos/etc/NIXOS
+
+          sudo cp -a assets/vendor/wifi /mnt/nixos/vendor/etc/wifi
+          sudo cp -a assets/vendor/firmware/* /mnt/nixos/vendor/firmware/
+          sudo cp -a assets/m21-kb.py /mnt/nixos/usr/local/bin/m21-kb.py
+          sudo chmod +x /mnt/nixos/usr/local/bin/m21-kb.py
+          sudo cp -a flake.nix configuration.nix home.nix assets /mnt/nixos/etc/nixos/
+          [ -f flake.lock ] && sudo cp -a flake.lock /mnt/nixos/etc/nixos/ || true
+
+          sync
+          sudo umount /mnt/nixos
+          e2fsck -f -y nixos-m21-rootfs.img || true
+          zstd -T0 -9 nixos-m21-rootfs.img -o nixos-m21-rootfs.img.zst
+          sha256sum nixos-m21-rootfs.img.zst > SHA256SUMS.txt
+          ls -lh nixos-m21-rootfs.img.zst
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0-m21-nixos-plasma6"
+          gh release delete "$TAG" -y || true
+          gh release create "$TAG" nixos-m21-rootfs.img.zst SHA256SUMS.txt \
+            --title "M21 NixOS Plasma 6 (4.14.364 + Unstable)" \
+            --notes "Bare-metal NixOS (24.05 systemd + Unstable latest apps + KDE Plasma 6 + KDE Connect + Jelly Mode + M21 Wi-Fi/Touch/KB)"
